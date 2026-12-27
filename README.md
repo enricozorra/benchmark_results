@@ -7,6 +7,7 @@ Raccolta dei risultati di valutazione di modelli di generazione di codice. Ogni 
 | Cartella | Benchmark | Modello | Backend | Temp. | Data | pass@1 `base` | pass@1 `plus` |
 |---|---|---|---|---|---|---|---|
 | `humaneval+_qwen3_30B_A3B_no_think/` | HumanEval+ | `qwen3-30b-a3b-nothink` | Ollama | 0.0 | 2026-12-26 | 91,5% (150/164) | 87,2% (143/164) |
+| `humaneval+_qwen2.5_coder_1.5B_instruct_q8_0/` | HumanEval+ | `qwen2.5-coder-1.5b-instruct:q8_0` | Ollama | 0.0 | 2026-12-27 | 66,5% (109/164) | 58,5% (96/164) |
 
 ## Struttura del repo
 
