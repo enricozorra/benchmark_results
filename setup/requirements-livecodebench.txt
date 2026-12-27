@@ -1,0 +1,11 @@
+# Solo cio' che serve con Ollama: il pyproject ufficiale installerebbe anche vllm.
+# datasets 4 non supporta piu' lo script di caricamento di LiveCodeBench.
+datasets==3.6.0
+# LiveCodeBench importa HUMAN_PROMPT, rimosso nelle versioni successive.
+anthropic==0.42.0
+httpx==0.27.2
+openai==3.76.1
+pebble==5.2.3
+numpy==2.4.6
+tqdm==4.70.2
+torch==2.16.0

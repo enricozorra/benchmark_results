@@ -1,0 +1,3 @@
+# Le patch contengono righe con terminazione CRLF, come i file originali.
+*.patch -text
+*.tar.gz binary

@@ -1,0 +1,200 @@
+diff --git a/lcb_runner/evaluation/compute_code_generation_metrics.py b/lcb_runner/evaluation/compute_code_generation_metrics.py
+index b8de33e..4ca6e72 100644
+--- a/lcb_runner/evaluation/compute_code_generation_metrics.py
++++ b/lcb_runner/evaluation/compute_code_generation_metrics.py
+@@ -9,6 +9,9 @@ sys.set_int_max_str_digits(50000)
+ os.environ["TOKENIZERS_PARALLELISM"] = "false"
+ import json
+ import multiprocessing
++import platform
++import subprocess
++import time
+ from collections import defaultdict
+ from concurrent.futures import ProcessPoolExecutor, as_completed
+ 
+@@ -16,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
+ import numpy as np
+ from tqdm import tqdm
+ 
+-from lcb_runner.evaluation.testing_util import run_test
++from lcb_runner.evaluation.testing_util import MAX_SOLUTION_MEMORY_BYTES, run_test
+ from lcb_runner.evaluation.pass_k_utils import compute_metrics_from_results
+ 
+ 
+@@ -26,6 +29,23 @@ def _temp_run(sample, generation, debug, result, metadata_list, timeout):
+     metadata_list.append(metadata)
+ 
+ 
++def wait_for_solution(p, timeout, watch_memory=platform.system() == "Darwin"):
++    """Wait for the process, killing it if it uses too much memory where the
++    operating system does not enforce the limit set by run_test."""
++    if not watch_memory:
++        p.join(timeout=timeout)
++        return
++    deadline = time.monotonic() + timeout
++    while p.is_alive() and time.monotonic() < deadline:
++        ps = subprocess.run(
++            ["ps", "-o", "rss=", "-p", str(p.pid)], capture_output=True, text=True
++        )
++        # Empty output: the process ended in the meantime.
++        if ps.stdout.strip() and int(ps.stdout) * 1024 > MAX_SOLUTION_MEMORY_BYTES:
++            p.kill()
++        p.join(timeout=0.2)
++
++
+ def check_correctness(sample, generation, timeout, debug=True):
+     """Check correctness of code generation with a global timeout.
+     The global timeout is to catch some extreme/rare cases not handled by the timeouts
+@@ -39,7 +59,8 @@ def check_correctness(sample, generation, timeout, debug=True):
+         args=(sample, generation, debug, result, metadata_list, timeout),
+     )
+     p.start()
+-    p.join(
++    wait_for_solution(
++        p,
+         timeout=(timeout + 1) * len(json.loads(sample["input_output"])["inputs"]) + 5
+     )
+     if p.is_alive():
+diff --git a/lcb_runner/evaluation/testing_util.py b/lcb_runner/evaluation/testing_util.py
+index ecc8947..3d290aa 100644
+--- a/lcb_runner/evaluation/testing_util.py
++++ b/lcb_runner/evaluation/testing_util.py
+@@ -425,6 +425,26 @@ def grade_stdio(
+     return all_results, {"execution time": total_execution_time}
+ 
+ 
++# Memory each solution may use on top of what its process already holds.
++MAX_SOLUTION_MEMORY_BYTES = 4 * 1024**3
++
++
++def limit_memory():
++    """Make a solution that exceeds the limit fail with MemoryError instead of
++    exhausting the machine. macOS does not enforce RLIMIT_AS: there the parent
++    process watches the memory (see wait_for_solution)."""
++    if platform.system() != "Linux":
++        return
++    import resource
++
++    # The process is forked from one holding the whole dataset, so the limit
++    # has to be relative to the address space already in use.
++    with open("/proc/self/statm") as f:
++        in_use = int(f.read().split()[0]) * resource.getpagesize()
++    limit = in_use + MAX_SOLUTION_MEMORY_BYTES
++    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
++
++
+ def run_test(sample, test=None, debug=False, timeout=6):
+     """
+     if test(generated_code) is not None it'll try to run the code.
+@@ -433,7 +453,7 @@ def run_test(sample, test=None, debug=False, timeout=6):
+     signal.signal(signal.SIGALRM, timeout_handler)
+ 
+     # Disable functionalities that can make destructive changes to the test.
+-    # max memory is set to 4GB
++    limit_memory()
+     reliability_guard()
+ 
+     if debug:
+diff --git a/lcb_runner/runner/main.py b/lcb_runner/runner/main.py
+index 07902b3..7ab1529 100644
+--- a/lcb_runner/runner/main.py
++++ b/lcb_runner/runner/main.py
+@@ -3,7 +3,7 @@ import json
+ 
+ from lcb_runner.runner.parser import get_args
+ from lcb_runner.utils.scenarios import Scenario
+-from lcb_runner.lm_styles import LanguageModelStore
++from lcb_runner.lm_styles import LanguageModel, LanguageModelStore, LMStyle
+ from lcb_runner.runner.runner_utils import build_runner
+ from lcb_runner.utils.path_utils import get_output_path
+ from lcb_runner.evaluation import extract_instance_results
+@@ -15,10 +15,23 @@ from lcb_runner.runner.scenario_router import (
+ )
+ 
+ 
++def resolve_model(model_name: str) -> LanguageModel:
++    """Look the model up in the store; with a custom OpenAI-compatible server
++    (e.g. Ollama) accept any model name that server exposes."""
++    if model_name in LanguageModelStore or not os.getenv("OPENAI_BASE_URL"):
++        return LanguageModelStore[model_name]
++    return LanguageModel(
++        model_name=model_name,
++        model_repr=model_name.replace("/", "--"),
++        model_style=LMStyle.OpenAIChat,
++        release_date=None,
++    )
++
++
+ def main():
+     args = get_args()
+ 
+-    model = LanguageModelStore[args.model]
++    model = resolve_model(args.model)
+     benchmark, format_prompt = build_prompt_benchmark(args)
+     if args.debug:
+         print(f"Running with {len(benchmark)} instances in debug mode")
+diff --git a/lcb_runner/runner/parser.py b/lcb_runner/runner/parser.py
+index a047fc0..eb30d6f 100644
+--- a/lcb_runner/runner/parser.py
++++ b/lcb_runner/runner/parser.py
+@@ -131,6 +131,13 @@ def get_args():
+         default=None,
+         help="End date for the contest to filter the evaluation file (format - YYYY-MM-DD)",
+     )
++    parser.add_argument(
++        "--difficulty",
++        nargs="+",
++        choices=["easy", "medium", "hard"],
++        default=None,
++        help="Only run code generation problems of these difficulties (default: all)",
++    )
+ 
+     args = parser.parse_args()
+ 
+diff --git a/lcb_runner/runner/scenario_router.py b/lcb_runner/runner/scenario_router.py
+index ffcfe0e..4b7feb1 100644
+--- a/lcb_runner/runner/scenario_router.py
++++ b/lcb_runner/runner/scenario_router.py
+@@ -57,6 +57,8 @@ def build_prompt_benchmark(
+                 start_date=args.start_date,
+                 end_date=args.end_date
+             )
++        if args.difficulty:
++            benchmark = [x for x in benchmark if x.difficulty.value in args.difficulty]
+         benchmark = sorted(benchmark, key=lambda x: x.question_id)
+         format_prompt = format_prompt_generation
+     elif scenario == Scenario.testoutputprediction:
+diff --git a/lcb_runner/utils/path_utils.py b/lcb_runner/utils/path_utils.py
+index 9f28a1a..e616f6a 100644
+--- a/lcb_runner/utils/path_utils.py
++++ b/lcb_runner/utils/path_utils.py
+@@ -12,6 +12,13 @@ def ensure_dir(path: str, is_file=True):
+     return
+ 
+ 
++def get_difficulty_suffix(args) -> str:
++    """Keep filtered runs in their own files, so they never overwrite a full run."""
++    if not args.difficulty:
++        return ""
++    return "_" + "-".join(sorted(set(args.difficulty)))
++
++
+ def get_cache_path(model_repr:str, args) -> str:
+     scenario: Scenario = args.scenario
+     n = args.n
+@@ -26,7 +33,7 @@ def get_output_path(model_repr:str, args) -> str:
+     n = args.n
+     temperature = args.temperature
+     cot_suffix = "_cot" if args.cot_code_execution else ""
+-    path = f"output/{model_repr}/{scenario}_{n}_{temperature}{cot_suffix}.json"
++    path = f"output/{model_repr}/{scenario}_{n}_{temperature}{cot_suffix}{get_difficulty_suffix(args)}.json"
+     ensure_dir(path)
+     return path
+ 
+@@ -36,5 +43,5 @@ def get_eval_all_output_path(model_repr:str, args) -> str:
+     n = args.n
+     temperature = args.temperature
+     cot_suffix = "_cot" if args.cot_code_execution else ""
+-    path = f"output/{model_repr}/{scenario}_{n}_{temperature}{cot_suffix}_eval_all.json"
++    path = f"output/{model_repr}/{scenario}_{n}_{temperature}{cot_suffix}{get_difficulty_suffix(args)}_eval_all.json"
+     return path

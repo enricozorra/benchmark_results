@@ -1,0 +1,89 @@
+diff --git a/code2bench/config.py b/code2bench/config.py
+index 1389082..1448510 100644
+--- a/code2bench/config.py
++++ b/code2bench/config.py
+@@ -1,5 +1,5 @@
+ from pathlib import Path
+-from typing import Set
++from typing import Dict, Set
+ 
+ from code2bench.data_model import FuncType
+ 
+diff --git a/code2bench/test_runner/benchmark_runner.py b/code2bench/test_runner/benchmark_runner.py
+index bf6860e..e66e237 100644
+--- a/code2bench/test_runner/benchmark_runner.py
++++ b/code2bench/test_runner/benchmark_runner.py
+@@ -5,9 +5,11 @@ import time
+ from abc import ABC, abstractmethod
+ from typing import Tuple, Optional
+ 
++import openai
++
+ from code2bench.config import config
+ from code2bench.llm.llm_caller import call_llm
+-from code2bench.llm.qwen_llm import QwenLLM
++from code2bench.llm.deepseek_llm import DeepSeekLLM
+ from code2bench.prompt.benchmark_runner import DEFAULT_PROMPT, GO_PROMPT, TS_PROMPT, JS_PROMPT, JAVA_PROMPT, WEAKLY_PROMPT
+ from code2bench.test_runner.dry_run import (
+     run_go_runner, run_pytest, run_python_runner, run_js_runner, run_java_runner
+@@ -39,6 +41,9 @@ class BaseBenchmarkRunner(ABC):
+                 return True, None, None
+             return test_result
+             
++        except openai.OpenAIError:
++            # A server or model-name problem is not a wrong answer: stop the run.
++            raise
+         except Exception as e:
+             import traceback
+             logger.error(f"Exception in run_item {item_path}: {traceback.format_exc()}")
+@@ -78,6 +83,12 @@ class CodeGenerationRunner(BaseBenchmarkRunner):
+         llm_output = clean_response_content(llm_output)
+         with open(tested_path, "w") as f:
+             f.write(llm_output)
++
++        # tested.py is overwritten by the next model, so keep a copy per model.
++        solutions_dir = os.path.join(self.benchmark_path, str(self.llm), "solutions")
++        os.makedirs(solutions_dir, exist_ok=True)
++        with open(os.path.join(solutions_dir, f"{os.path.basename(item_path)}.py"), "w") as f:
++            f.write(llm_output)
+         
+         runner_path = os.path.join(item_path, "runner.py")
+ 
+@@ -85,7 +96,8 @@ class CodeGenerationRunner(BaseBenchmarkRunner):
+         if passed is True:
+             print("所有测试通过了！")
+         elif passed is None:
+-            print("测试结果不明确")
++            # No test ran (e.g. missing test cases): run_benchmark would count it as a success.
++            return False, "NoTestsExecuted", "The runner did not execute any test case"
+         else:
+             print(f"测试失败。错误类型: {error_type}, 错误信息: {error_msg}")
+         return passed, error_type, error_msg
+@@ -335,10 +347,10 @@ def run_item(llm, item_path: str) -> Tuple[bool, Optional[str], Optional[str]]:
+ def run_benchmark(llm, benchmark_path: str, limited: float = 0, use_ckpt: bool = True):
+     """Run the benchmark for the given LLM and benchmark path."""
+     
+-    statistics_path = os.path.join(benchmark_path, "statistics.json")
+     # 确保LLM目录存在
+     llm_dir = os.path.join(benchmark_path, str(llm))
+     os.makedirs(llm_dir, exist_ok=True)
++    statistics_path = os.path.join(llm_dir, "statistics.json")
+     running_status_path = os.path.join(llm_dir, "running_status.json")
+     
+     runner_cls = get_runner_class()
+@@ -610,12 +622,13 @@ if __name__ == "__main__":
+     # config.BENCHMARK_NAME = "Python"
+     # config.BENCHMARK_NAME = "Go"
+     # config.BENCHMARK_NAME = "JS"
+-    config.BENCHMARK_NAME = "TS"
++    config.BENCHMARK_NAME = "Python"
+     # config.BENCHMARK_NAME = "Java"
+     
+     print("Config benchmark name:", config.BENCHMARK_NAME)
+ 
+-    llm_client = QwenLLM()
++    # Any OpenAI-compatible server: reads API_BASE, API_KEY and MODEL_NAME.
++    llm_client = DeepSeekLLM()
+     run_benchmark(llm=llm_client, benchmark_path=config.BENCHMARK_PATH, use_ckpt=False)
+ 
+ 

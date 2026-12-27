@@ -1,0 +1,7 @@
+# Solo cio' che serve per eseguire i test Python: il requirements.txt ufficiale
+# include anche le dipendenze per costruire nuovi problemi (graphviz, tree-sitter).
+openai==3.76.1
+python-dotenv==1.2.5
+pytest==9.2.0
+hypothesis==6.168.5
+coverage==7.16.2
