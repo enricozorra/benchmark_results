@@ -30,7 +30,7 @@ Servono Python 3, `git`, [`uv`](https://docs.astral.sh/uv/) e Ollama avviato.
 
 `<modello>` è il nome mostrato da `ollama list`. Non serve registrarlo da nessuna parte.
 
-I valori predefiniti sono i [parametri comuni](#parametri-comuni). Le opzioni di ogni benchmark si vedono con `--help`, per esempio `python3 setup/run.py livecodebench --help`. Code2Bench accetta solo `--model`.
+I valori predefiniti sono i [parametri comuni](#parametri-comuni). Le opzioni di ogni benchmark si vedono con `--help`, per esempio `python3 setup/run.py livecodebench --help`. Code2Bench accetta solo `--model` e `--no-thinking`.
 
 Per una prova veloce di LiveCodeBench su 15 problemi: `python3 setup/run.py livecodebench --model <modello> --debug`. La prova scrive negli stessi file della run completa, che poi la sovrascrive.
 
@@ -79,7 +79,13 @@ Alla fine di ogni run lo script mostra `ollama ps`: la colonna `CONTEXT` deve in
 | Contesto | 8192 |
 | Token massimi per risposta | EvalPlus: nessun limite; Code2Bench: 4096; LiveCodeBench: 2000 |
 
-I modelli che "ragionano" prima di rispondere possono esaurire i token prima di scrivere il codice: usare la variante senza ragionamento, come `qwen3-30b-a3b-nothink`.
+I modelli che "ragionano" prima di rispondere possono esaurire i token prima di scrivere il codice: aggiungere `--no-thinking`, disponibile per tutti i benchmark, oppure usare una variante senza ragionamento, come `qwen3-30b-a3b-nothink`.
+
+```bash
+python3 setup/run.py evalplus --model <modello> --no-thinking
+```
+
+Con `--no-thinking` EvalPlus salva i risultati in `evalplus_results_no_thinking/`, perché altrimenti riuserebbe le risposte già generate con il ragionamento. LiveCodeBench e Code2Bench usano invece la stessa cartella: mettere al sicuro i risultati precedenti dello stesso modello prima di rilanciarli.
 
 LiveCodeBench usa di norma 10 tentativi a temperatura 0,2: i nostri punteggi non sono direttamente confrontabili con la classifica ufficiale.
 
@@ -89,7 +95,7 @@ Tutto ciò che viene scaricato o generato sta in `.bench/`, che è esclusa da gi
 
 | Benchmark | Cartella in `.bench/` | Punteggio |
 |---|---|---|
-| `evalplus` | `evalplus/evalplus_results/humaneval/` | `pass_at_k` in `*.eval_results.json` |
+| `evalplus` | `evalplus/evalplus_results/humaneval/` (`evalplus_results_no_thinking/` con `--no-thinking`) | `pass_at_k` in `*.eval_results.json` |
 | `code2bench` | `code2bench/benchmark/Python/<modello>/` | `Success Rate` in `statistics.json`, ultimo elemento della lista |
 | `livecodebench` | `livecodebench/output/<modello>/` | `pass@1` in `*_eval.json` |
 

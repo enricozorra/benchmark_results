@@ -7,6 +7,7 @@ Esempi:
   python3 setup/run.py evalplus --model <modello>
   python3 setup/run.py code2bench --model <modello>
   python3 setup/run.py livecodebench --model <modello> --difficulty easy medium
+  python3 setup/run.py evalplus --model <modello> --no-thinking
 """
 import argparse
 import os
@@ -15,7 +16,8 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-BENCH_DIR = Path(__file__).resolve().parent.parent / ".bench"
+SETUP_DIR = Path(__file__).resolve().parent
+BENCH_DIR = SETUP_DIR.parent / ".bench"
 
 def ollama_api():    
     host = os.environ.get("OLLAMA_HOST") or "localhost"
@@ -37,6 +39,8 @@ def parse_args():
             formatter_class=argparse.ArgumentDefaultsHelpFormatter)
         benchmark.add_argument("--model", required=True, default=argparse.SUPPRESS,
                                help="nome mostrato da 'ollama list'")
+        benchmark.add_argument("--no-thinking", action="store_true",
+                               help="disattiva il ragionamento del modello")
         return benchmark
 
     evalplus = add_benchmark("evalplus", "HumanEval+ o MBPP+")
@@ -66,12 +70,15 @@ def parse_args():
 
 
 def evalplus_command(args):
+    # EvalPlus riprende le risposte già salvate per lo stesso modello: una cartella
+    # separata evita di mescolare quelle con e senza ragionamento.
+    root = "evalplus_results_no_thinking" if args.no_thinking else "evalplus_results"
     command = [".venv/bin/evalplus.evaluate", "--model", args.model, "--dataset", args.dataset,
-               "--backend", "ollama", "--num-ctx", args.num_ctx,
+               "--backend", "ollama", "--root", root, "--num-ctx", args.num_ctx,
                "--temperature", args.temperature, "--n-samples", args.n_samples]
     if args.temperature == 0 and args.n_samples == 1:
         command.append("--greedy")
-    return command, {}, f"evalplus_results/{args.dataset}"
+    return command, {}, f"{root}/{args.dataset}"
 
 
 def livecodebench_command(args):
@@ -114,6 +121,11 @@ def main():
 
     command, env, results = COMMANDS[args.benchmark](args)
     command = [str(folder / command[0]), *map(str, command[1:])]
+    if args.no_thinking:
+        python = str(folder / ".venv/bin/python")
+        # Il primo elemento è il Python del benchmark oppure uno script da eseguire con esso.
+        target = command[1:] if command[0] == python else command
+        command = [python, str(SETUP_DIR / "no_thinking.py"), *target]
     exit_code = subprocess.run(command, cwd=folder, env={**os.environ, **env}).returncode
     if exit_code != 0:
         sys.exit(f"{args.benchmark} si è interrotto con codice {exit_code}")
